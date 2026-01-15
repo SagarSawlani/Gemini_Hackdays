@@ -8,7 +8,6 @@ export default function App() {
   const [leftArm, setLeftArm] = useState({ x: 0, y: 0, z: 0 });
   const [rightArm, setRightArm] = useState({ x: 0, y: 0, z: 0 });
 
-  // Elbow rotation state
   const [leftElbow, setLeftElbow] = useState({ x: 0, y: 0, z: 0 });
   const [rightElbow, setRightElbow] = useState({ x: 0, y: 0, z: 0 });
 
