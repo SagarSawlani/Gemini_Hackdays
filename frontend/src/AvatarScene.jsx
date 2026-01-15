@@ -2,16 +2,47 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 
+// Mood color configurations
+const MOOD_COLORS = {
+  neutral: { bg: 0xf8f7fc, aura: "#a78bfa", auraEnd: "rgba(167,139,250,0)" },
+  happy: { bg: 0xfef9c3, aura: "#fbbf24", auraEnd: "rgba(251,191,36,0)" },
+  sad: { bg: 0xe0f2fe, aura: "#60a5fa", auraEnd: "rgba(96,165,250,0)" },
+  angry: { bg: 0xfee2e2, aura: "#f87171", auraEnd: "rgba(248,113,113,0)" },
+  excited: { bg: 0xfce7f3, aura: "#f472b6", auraEnd: "rgba(244,114,182,0)" },
+  calm: { bg: 0xd1fae5, aura: "#34d399", auraEnd: "rgba(52,211,153,0)" },
+  confused: { bg: 0xfef3c7, aura: "#fcd34d", auraEnd: "rgba(252,211,77,0)" },
+  thinking: { bg: 0xe0e7ff, aura: "#818cf8", auraEnd: "rgba(129,140,248,0)" },
+};
+
 export default function AvatarScene() {
   const mountRef = useRef();
 
   useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    // Get container dimensions
+    const getContainerSize = () => {
+      const rect = container.getBoundingClientRect();
+      return {
+        width: rect.width || window.innerWidth,
+        height: rect.height || window.innerHeight,
+      };
+    };
+
+    let { width, height } = getContainerSize();
+
+    // Current mood state
+    let currentMood = "neutral";
+    let targetBgColor = new THREE.Color(MOOD_COLORS.neutral.bg);
+    let currentBgColor = new THREE.Color(MOOD_COLORS.neutral.bg);
+
     /* ================= SCENE ================= */
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xFFFFFF);
+    scene.background = currentBgColor;
 
-    // --- Pink Aura Gradient ---
-    function createAuraTexture(size = 512, color = "#ff4da6") {
+    // --- Dynamic Aura Gradient ---
+    function createAuraTexture(size = 512, color = "#a78bfa", endColor = "rgba(167,139,250,0)") {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = size;
       const ctx = canvas.getContext("2d");
@@ -20,7 +51,7 @@ export default function AvatarScene() {
         size / 2, size / 2, size * 0.5
       );
       gradient.addColorStop(0, color);
-      gradient.addColorStop(1, "rgba(255,77,166,0)");
+      gradient.addColorStop(1, endColor);
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, size, size);
       const texture = new THREE.CanvasTexture(canvas);
@@ -30,23 +61,56 @@ export default function AvatarScene() {
 
     // Add aura mesh behind avatar
     const auraGeometry = new THREE.CircleGeometry(1.2, 64);
-    const auraMaterial = new THREE.MeshBasicMaterial({
-      map: createAuraTexture(512, "#ff4da6"),
+    let auraMaterial = new THREE.MeshBasicMaterial({
+      map: createAuraTexture(512, MOOD_COLORS.neutral.aura, MOOD_COLORS.neutral.auraEnd),
       transparent: true,
       depthWrite: false,
     });
     const auraMesh = new THREE.Mesh(auraGeometry, auraMaterial);
-    auraMesh.position.set(0, 1.2, -0.3); // Slightly behind avatar's head
-    auraMesh.renderOrder = -1; // Render behind avatar
+    auraMesh.position.set(0, 1.2, -0.3);
+    auraMesh.renderOrder = -1;
     scene.add(auraMesh);
 
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    // Function to update mood colors
+    function updateMoodColors(mood) {
+      const colors = MOOD_COLORS[mood] || MOOD_COLORS.neutral;
+      targetBgColor = new THREE.Color(colors.bg);
+
+      // Update aura texture
+      auraMaterial.map = createAuraTexture(512, colors.aura, colors.auraEnd);
+      auraMaterial.needsUpdate = true;
+    }
+
+    // Expose setMood globally
+    window.setMood = (mood) => {
+      if (mood !== currentMood) {
+        currentMood = mood;
+        updateMoodColors(mood);
+      }
+    };
+
+    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
     camera.position.set(0, 1.60, 1.25);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    mountRef.current.appendChild(renderer.domElement);
+    container.appendChild(renderer.domElement);
+
+    // Handle resize
+    const handleResize = () => {
+      const size = getContainerSize();
+      width = size.width;
+      height = size.height;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+    };
+
+    window.addEventListener("resize", handleResize);
+    // Also use ResizeObserver for container-specific resizes
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
 
     /* ================= LIGHTS ================= */
     scene.add(new THREE.AmbientLight(0xffffff, 0.6));
@@ -222,14 +286,54 @@ export default function AvatarScene() {
       }, buffer.duration * 1000);
     };
 
+    // --- TTS Lip Sync state ---
+    let ttsLipSyncActive = false;
+    let ttsLipSyncT = 0;
+
+    // Expose start/stop lip sync for TTS
+    window.startLipSync = () => {
+      ttsLipSyncActive = true;
+      ttsLipSyncT = 0;
+    };
+    window.stopLipSync = () => {
+      ttsLipSyncActive = false;
+      // Reset mouth morphs
+      if (headMesh && headMorphs) {
+        if (headMorphs.viseme_aa !== undefined)
+          headMesh.morphTargetInfluences[headMorphs.viseme_aa] = 0;
+        if (headMorphs.viseme_O !== undefined)
+          headMesh.morphTargetInfluences[headMorphs.viseme_O] = 0;
+      }
+    };
+
     /* ================= CURSOR ================= */
-    // Use normalized device coordinates (-1 to 1)
-    const cursor = { x: 0, y: 0, tx: 0, ty: 0 };
-    window.addEventListener("mousemove", (e) => {
-      // Centered at (0,0), left/right/top/bottom are -1/1
-      cursor.tx = ((e.clientX / window.innerWidth) * 2 - 1);
-      cursor.ty = -((e.clientY / window.innerHeight) * 2 - 1);
-    });
+    // Use normalized device coordinates (-1 to 1) relative to container
+    // X movement restricted to within container, Y movement allowed globally
+    // When cursor exits left/right, head faces that direction
+    const cursor = { x: 0, y: 0, tx: 0, ty: 0, isInContainer: false };
+    const handleMouseMove = (e) => {
+      const rect = container.getBoundingClientRect();
+
+      // Check if cursor is within container bounds (for X axis restriction)
+      const isInContainerX = e.clientX >= rect.left && e.clientX <= rect.right;
+      const isInContainerY = e.clientY >= rect.top && e.clientY <= rect.bottom;
+      cursor.isInContainer = isInContainerX && isInContainerY;
+
+      // Y axis: always track (global Y movement)
+      cursor.ty = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+
+      // X axis: track within container, or face exit direction when outside
+      if (isInContainerX) {
+        cursor.tx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      } else if (e.clientX < rect.left) {
+        // Cursor is to the left of container - face left
+        cursor.tx = -1;
+      } else {
+        // Cursor is to the right of container - face right
+        cursor.tx = 1;
+      }
+    };
+    window.addEventListener("mousemove", handleMouseMove);
 
     /* ================= ANIMATION ================= */
     let t = 0;
@@ -242,6 +346,10 @@ export default function AvatarScene() {
       requestAnimationFrame(animate);
       t += 0.01;
 
+      // Smooth background color transition
+      currentBgColor.lerp(targetBgColor, 0.05);
+      scene.background = currentBgColor;
+
       // Make cursor tracking more direct and snappy
       cursor.x += (cursor.tx - cursor.x) * 0.25;
       cursor.y += (cursor.ty - cursor.y) * 0.25;
@@ -249,17 +357,30 @@ export default function AvatarScene() {
       /* --- Lip Sync --- */
       let speakingNow = false;
       if (loaded && headMesh && teethMesh) {
-        analyser.getByteFrequencyData(data);
-        const energy = data.reduce((a, b) => a + b, 0) / data.length;
-        const v = THREE.MathUtils.clamp(energy / 130, 0, 1);
+        // If TTS lip sync is active, animate mouth morphs in a "talking" pattern
+        if (ttsLipSyncActive) {
+          ttsLipSyncT += 0.016;
+          // Animate viseme_aa and viseme_O in a pseudo-random way for talking effect
+          if (headMorphs.viseme_aa !== undefined)
+            headMesh.morphTargetInfluences[headMorphs.viseme_aa] =
+              0.4 + 0.4 * Math.abs(Math.sin(ttsLipSyncT * 6 + Math.sin(ttsLipSyncT * 2)));
+          if (headMorphs.viseme_O !== undefined)
+            headMesh.morphTargetInfluences[headMorphs.viseme_O] =
+              0.2 + 0.2 * Math.abs(Math.sin(ttsLipSyncT * 4.2 + 1));
+          speakingNow = true;
+        } else {
+          analyser.getByteFrequencyData(data);
+          const energy = data.reduce((a, b) => a + b, 0) / data.length;
+          const v = THREE.MathUtils.clamp(energy / 130, 0, 1);
 
-        if (headMorphs.viseme_aa !== undefined)
-          headMesh.morphTargetInfluences[headMorphs.viseme_aa] = v * 0.7;
-        if (headMorphs.viseme_O !== undefined)
-          headMesh.morphTargetInfluences[headMorphs.viseme_O] = v * 0.4;
+          if (headMorphs.viseme_aa !== undefined)
+            headMesh.morphTargetInfluences[headMorphs.viseme_aa] = v * 0.7;
+          if (headMorphs.viseme_O !== undefined)
+            headMesh.morphTargetInfluences[headMorphs.viseme_O] = v * 0.4;
 
-        // If there's significant energy, consider speaking
-        if (v > 0.05) speakingNow = true;
+          // If there's significant energy, consider speaking
+          if (v > 0.05) speakingNow = true;
+        }
       }
 
       // Keep isSpeaking true if playSpeech was called, but also fallback to analyser
@@ -370,10 +491,15 @@ export default function AvatarScene() {
 
     /* ================= CLEANUP ================= */
     return () => {
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("mousemove", handleMouseMove);
+      resizeObserver.disconnect();
       renderer.dispose();
-      mountRef.current.removeChild(renderer.domElement);
+      if (container && renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
     };
   }, []);
 
-  return <div ref={mountRef} />;
+  return <div ref={mountRef} style={{ width: "100%", height: "100%" }} />;
 }
