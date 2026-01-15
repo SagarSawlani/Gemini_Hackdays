@@ -7,7 +7,9 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fastapi import FastAPI, WebSocket, Body
 from fastapi.middleware.cors import CORSMiddleware
 from stt import router as stt_router
-from ai_backend.rag import router as rag_router
+from tts import router as tts_router
+from ai_backend.speech_chat import router as speech_chat_router
+# from ai_backend.rag import router as rag_router
 
 app = FastAPI(title="MIRAGE Backend")
 
@@ -20,7 +22,9 @@ app.add_middleware(
 )
 
 app.include_router(stt_router)
-app.include_router(rag_router)
+app.include_router(tts_router)
+app.include_router(speech_chat_router)
+# app.include_router(rag_router)
   
 @app.get("/")
 def root():

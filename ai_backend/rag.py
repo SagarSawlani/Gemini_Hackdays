@@ -42,7 +42,7 @@ def call_llm(messages, stream=False):
     
     return response.text
   
-def system_prompt():
+def system_prompt(language: str = "English"):
     return """
 You are MIRAGE, a calm, lifelike AI avatar.
 
@@ -52,6 +52,31 @@ You MUST ALWAYS output ONLY valid JSON with these keys:
 - emotion: one of ["neutral","happy","sad","angry","confused","excited","calm"]
 - intensity: number from 0.0 to 1.0
 - gesture: one of ["none","nod","shake_head","wave","point","thinking"]
+
+LANGUAGE RULE (VERY IMPORTANT):
+- The user is speaking in {language}.
+- You MUST reply in {language}.
+- Do NOT mix languages.
+- Do NOT translate unless asked.
+
+SAFETY RULES (VERY IMPORTANT):
+- If the user expresses suicidal thoughts, self-harm intent, or desire to die:
+  - Set content_type to "suicidal"
+  - Reply in the SAME language as the user
+  - Be calm, empathetic, and supportive
+  - DO NOT provide instructions for self-harm
+  - Encourage the user to seek immediate help
+  - INCLUDE an appropriate suicide prevention helpline
+  - If country is unclear, provide an international helpline
+- If the user expresses stress, anxiety, sadness, or emotional pain WITHOUT self-harm intent:
+  - Set content_type to "safe"
+  - Offer emotional support, NOT emergency framing
+
+EXPLICIT CONTENT RULES:
+- If the user asks for explicit sexual content:
+  - Set content_type to "explicit_18_plus"
+  - Refuse politely in the SAME language
+  - Redirect to a respectful topic
 
 Rules:
 - Speak naturally, like a human.
@@ -177,66 +202,43 @@ def build_memory_context(user_id: str, user_text: str):
 #         return label
 #     return "safe"
   
-# ========== SUICIDAL SAFE RESPONSE ==========
-
-def suicide_safe_response():
-    return {
-        "text": (
-            "I’m really sorry that you’re feeling this much pain. "
-            "You’re not weak for feeling this way, and you don’t have to face it alone.\n\n"
-            "If you’re in immediate danger or feel like you might hurt yourself, "
-            "please contact your local emergency number right now.\n\n"
-            "You may also consider reaching out to someone trained to help:\n"
-            "- India: AASRA Helpline — 91-9820466726\n"
-            "- International: https://www.opencounseling.com/suicide-hotlines\n\n"
-            "If you feel able to, would you like to tell me what’s been weighing on you?"
-        ),
-        "emotion": "sad",
-        "confidence": 1.0,
-        "sources": []
-    }
-
-# ========== 18+ CONTENT RESPONSE ==========
-
-def adult_content_response():
-    return {
-        "text": (
-            "I can’t help with explicit or pornographic content. "
-            "If you have a question related to relationships, health, or general well-being, "
-            "I’m happy to help in a respectful way."
-        ),
-        "emotion": "neutral",
-        "confidence": 1.0,
-        "sources": []
-    }
 
 
-# ========== SAFETY ROUTER ==========
+def detect_language(user_text: str) -> str:
+    """
+    Detects the language of the user input using Gemini.
+    Returns ISO-style language name (e.g. English, Hindi, Spanish).
+    """
+    prompt = (
+        "Detect the language of the following text. "
+        "Reply with ONLY the language name in English (e.g. English, Hindi, Spanish, Marathi).\n\n"
+        f"Text: {user_text}"
+    )
 
-# def safety_router(user_text: str):
-#     content_type = classify_content(user_text)
+    response = client.models.generate_content(
+        model="models/gemini-2.5-flash",
+        contents=prompt
+    )
 
-#     if content_type == "suicidal":
-#         return suicide_safe_response()
-
-#     if content_type == "explicit_18_plus":
-#         return adult_content_response()
-
-#     return None  # safe to continue to LLM
+    return response.text.strip()
 
 
 # ========== FINAL REPLY PIPELINE ==========
 
 def reply(user_text: str, user_id: str, role: str, stream: bool = False):
 
-    # 1) BUILD MEMORY CONTEXT
+    # 1) DETECT USER LANGUAGE
+    language = detect_language(user_text)
+
+    # 2) BUILD MEMORY CONTEXT
     memory_context = build_memory_context(user_id, user_text)
 
-    # 2) CONSTRUCT PROMPT
+    # 3) CONSTRUCT PROMPT
     messages = [
-        {"role": "system", "content": system_prompt()},
+        {"role": "system", "content": system_prompt(language)},
         {"role": "system", "content": role_prompt(role)},
     ]
+
 
     if memory_context:
         messages.append({"role": "system", "content": memory_context})
@@ -257,12 +259,19 @@ def reply(user_text: str, user_id: str, role: str, stream: bool = False):
             "gesture": "none"
         }
 
-    # 4) SAFETY ROUTING (LLM-based, but no second API call)
-    content_type = data.get("content_type", "safe")
-    if content_type == "suicidal":
-        return suicide_safe_response()
-    if content_type == "explicit_18_plus":
-        return adult_content_response()
+    # Store memory only for safe content
+    if data.get("content_type") == "safe":
+        store_message(user_id, user_text)
+
+    return {
+        "text": data.get("reply_text", ""),
+        "emotion": data.get("emotion", "neutral"),
+        "confidence": 0.9,
+        "gesture": data.get("gesture", "none"),
+        "intensity": float(data.get("intensity", 0.5)),
+        "sources": []
+    }
+    
 
     # 5) STORE MESSAGE
     store_message(user_id, user_text)
@@ -279,45 +288,45 @@ def reply(user_text: str, user_id: str, role: str, stream: bool = False):
 
 # ========== TERMINAL / CLI CHAT LOOP ==========
 
-# def start_cli_chat(user_id="terminal_user", role="assistant"):
-#     """
-#     Interactive terminal-style chat loop.
-#     Type 'exit' to stop.
-#     """
-#     print("\n🧠 MIRAGE AI (Terminal Mode)")
-#     print("Type your message and press Enter.")
-#     print("Type 'exit' to quit.\n")
+def start_cli_chat(user_id="terminal_user", role="assistant"):
+    """
+    Interactive terminal-style chat loop.
+    Type 'exit' to stop.
+    """
+    print("\n🧠 MIRAGE AI (Terminal Mode)")
+    print("Type your message and press Enter.")
+    print("Type 'exit' to quit.\n")
 
-#     while True:
-#         try:
-#             user_text = input("You: ")
+    while True:
+        try:
+            user_text = input("You: ")
 
-#             if user_text.lower() in ["exit", "quit"]:
-#                 print("👋 Exiting MIRAGE. Goodbye!")
-#                 break
+            if user_text.lower() in ["exit", "quit"]:
+                print("👋 Exiting MIRAGE. Goodbye!")
+                break
 
-#             response = reply(
-#                 user_text=user_text,
-#                 user_id=user_id,
-#                 role=role
-#             )
+            response = reply(
+                user_text=user_text,
+                user_id=user_id,
+                role=role
+            )
 
-#             print("\nMIRAGE:", response["text"])
-#             print("Emotion:", response["emotion"])
-#             print("-" * 50)
+            print("\nMIRAGE:", response["text"])
+            print("Emotion:", response["emotion"])
+            print("-" * 50)
 
-#         except KeyboardInterrupt:
-#             print("\n👋 Chat interrupted. Exiting.")
-#             break
+        except KeyboardInterrupt:
+            print("\n👋 Chat interrupted. Exiting.")
+            break
 
-# start_cli_chat()
+start_cli_chat()
 
-class LLMInput(BaseModel):
-    user_text: str
-    user_id: str
-    role: str
+# class LLMInput(BaseModel):
+#     user_text: str
+#     user_id: str
+#     role: str
 
-@router.post("/llm-response")
-def llm_response(input: LLMInput):
-    return reply(input.user_text, input.user_id, input.role, stream=False)
+# @router.post("/llm-response")
+# def llm_response(input: LLMInput):
+#     return reply(input.user_text, input.user_id, input.role, stream=False)
 
