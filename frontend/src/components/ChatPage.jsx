@@ -295,6 +295,10 @@ export default function ChatPage() {
   const [isMicRecording, setIsMicRecording] = useState(false);
   const scrollRef = useRef(null);
 
+  // SPEAKING MIC - Refs for audio recording
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+
   // Auto-scroll to latest message
   useEffect(() => {
     if (scrollRef.current) {
@@ -318,7 +322,7 @@ export default function ChatPage() {
     }
   }, [currentMood]);
 
-  // Speak text with avatar lip sync
+  // Speak text with avatar lip sync (browser TTS fallback)
   const speakText = (text) => {
     window.speechSynthesis.cancel();
     const utter = new window.SpeechSynthesisUtterance(text);
@@ -334,6 +338,191 @@ export default function ChatPage() {
     };
 
     window.speechSynthesis.speak(utter);
+  };
+
+  // SPEAKING MIC - Play base64 encoded audio with avatar lip sync
+  const playBase64Audio = (base64Audio) => {
+    return new Promise((resolve, reject) => {
+      try {
+        // Decode base64 to binary
+        const binaryString = atob(base64Audio);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+
+        // Create blob and audio URL
+        const blob = new Blob([bytes], { type: "audio/mp3" });
+        const audioUrl = URL.createObjectURL(blob);
+
+        // Create and play audio
+        const audio = new Audio(audioUrl);
+
+        audio.onplay = () => {
+          if (window.startLipSync) window.startLipSync();
+          setAvatarState("talking");
+        };
+
+        audio.onended = () => {
+          if (window.stopLipSync) window.stopLipSync();
+          setAvatarState("idle");
+          URL.revokeObjectURL(audioUrl);
+          resolve();
+        };
+
+        audio.onerror = (e) => {
+          if (window.stopLipSync) window.stopLipSync();
+          setAvatarState("idle");
+          URL.revokeObjectURL(audioUrl);
+          reject(e);
+        };
+
+        audio.play();
+      } catch (error) {
+        reject(error);
+      }
+    });
+  };
+
+  // SPEAKING MIC - Start recording audio from microphone
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+
+      mediaRecorderRef.current = mediaRecorder;
+      audioChunksRef.current = [];
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      mediaRecorder.onstop = async () => {
+        // Stop all tracks to release microphone
+        stream.getTracks().forEach(track => track.stop());
+
+        // Create audio blob from recorded chunks
+        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+
+        // Process the recorded audio
+        await processSpeechChat(audioBlob);
+      };
+
+      mediaRecorder.start();
+      setIsMicRecording(true);
+    } catch (error) {
+      console.error("Error accessing microphone:", error);
+      alert("Could not access microphone. Please check permissions.");
+    }
+  };
+
+  // SPEAKING MIC - Stop recording
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      mediaRecorderRef.current.stop();
+      setIsMicRecording(false);
+    }
+  };
+
+  // SPEAKING MIC - Toggle recording
+  const toggleRecording = () => {
+    if (isMicRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
+  };
+
+  // SPEAKING MIC - Process recorded audio through speech-chat endpoint
+  const processSpeechChat = async (audioBlob) => {
+    setIsLoading(true);
+    setAvatarState("thinking");
+    setIsTyping(true);
+
+    // Set thinking mood
+    if (window.setMood) {
+      window.setMood("thinking");
+    }
+
+    try {
+      // Create form data with audio file
+      const formData = new FormData();
+      formData.append("file", audioBlob, "recording.webm");
+      formData.append("user_id", "web_user");
+      formData.append("role", role);
+
+      // Send to backend speech-chat endpoint
+      const response = await fetch("http://localhost:8000/speech-chat", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+
+      // Extract response data
+      const { transcript, llm, audio_b64 } = data;
+
+      // Detect mood from user's transcribed message
+      const userMood = detectMoodFromText(transcript);
+
+      // Add user message (transcribed text)
+      const userMessage = {
+        id: Date.now().toString(),
+        text: transcript,
+        sender: "user",
+        timestamp: new Date(),
+        mood: userMood,
+      };
+      setMessages((prev) => [...prev, userMessage]);
+
+      // Update mood from LLM response emotion
+      const responseMood = llm.emotion || "neutral";
+      setCurrentMood(responseMood);
+      setExpressionForMood(responseMood);
+
+      // Add bot message
+      const botMessage = {
+        id: (Date.now() + 1).toString(),
+        text: llm.text,
+        sender: "bot",
+        timestamp: new Date(),
+        mood: responseMood,
+      };
+      setMessages((prev) => [...prev, botMessage]);
+
+      setIsTyping(false);
+      setIsLoading(false);
+
+      // Play the audio response with lip sync
+      if (audio_b64) {
+        await playBase64Audio(audio_b64);
+      } else {
+        // Fallback to browser TTS if no audio
+        speakText(llm.text);
+      }
+
+    } catch (error) {
+      console.error("Speech chat error:", error);
+      setIsTyping(false);
+      setIsLoading(false);
+      setAvatarState("idle");
+
+      // Add error message to chat
+      const errorMessage = {
+        id: Date.now().toString(),
+        text: "Sorry, there was an error processing your voice message. Please try again.",
+        sender: "bot",
+        timestamp: new Date(),
+        mood: "neutral",
+      };
+      setMessages((prev) => [...prev, errorMessage]);
+    }
   };
 
   // Set avatar expression based on mood
@@ -603,19 +792,22 @@ export default function ChatPage() {
               {/* SPEAKING MIC - Microphone button for voice input */}
               <button
                 type="button"
-                onClick={() => setIsMicRecording(!isMicRecording)}
+                onClick={toggleRecording}
+                disabled={isLoading}
                 style={{
                   ...styles.micButton,
                   ...(isMicRecording ? styles.micButtonActive : {}),
+                  opacity: isLoading ? 0.5 : 1,
+                  cursor: isLoading ? "not-allowed" : "pointer",
                 }}
                 onMouseEnter={(e) => {
-                  if (!isMicRecording) {
+                  if (!isMicRecording && !isLoading) {
                     e.currentTarget.style.backgroundColor = "var(--muted)";
                     e.currentTarget.style.transform = "scale(1.05)";
                   }
                 }}
                 onMouseLeave={(e) => {
-                  if (!isMicRecording) {
+                  if (!isMicRecording && !isLoading) {
                     e.currentTarget.style.backgroundColor = "var(--secondary)";
                     e.currentTarget.style.transform = "scale(1)";
                   }
