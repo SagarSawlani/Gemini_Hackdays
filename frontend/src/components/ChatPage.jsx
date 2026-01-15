@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
 import { ScrollArea } from "./ui/ScrollArea";
-import { SendIcon, Loader2Icon, MicIcon } from "./Icons";
+import { SendIcon, Loader2Icon, MicIcon, Volume2Icon, VolumeXIcon } from "./Icons";
 import RoleSelector from "./RoleSelector";
 import AvatarScene from "../AvatarScene";
 
@@ -289,8 +289,12 @@ export default function ChatPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [avatarState, setAvatarState] = useState("idle");
   const [avatarGender, setAvatarGender] = useState("female");
-  const [currentMood, setCurrentMood] = useState("happy");
+  const [isMuted, setIsMuted] = useState(false); // Mute state
+  const [currentMood, setCurrentMood] = useState("neutral");
   const [isTyping, setIsTyping] = useState(false);
+
+
+
   // SPEAKING MIC - State for microphone recording
   const [isMicRecording, setIsMicRecording] = useState(false);
   const scrollRef = useRef(null);
@@ -298,6 +302,10 @@ export default function ChatPage() {
   // SPEAKING MIC - Refs for audio recording
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
+  const currentAudioRef = useRef(null); // Ref to hold current audio object
+
+
+
 
   // Auto-scroll to latest message
   useEffect(() => {
@@ -322,22 +330,62 @@ export default function ChatPage() {
     }
   }, [currentMood]);
 
-  // Speak text with avatar lip sync (browser TTS fallback)
-  const speakText = (text) => {
-    window.speechSynthesis.cancel();
-    const utter = new window.SpeechSynthesisUtterance(text);
-    const selectedVoice = getVoiceForGender(avatarGender);
-    if (selectedVoice) utter.voice = selectedVoice;
-
-    utter.onstart = () => {
+  // Fetch and play TTS audio from backend
+  const speakText = async (text) => {
+    try {
+      // Set avatar to talking state
       if (window.startLipSync) window.startLipSync();
-    };
-    utter.onend = () => {
-      if (window.stopLipSync) window.stopLipSync();
-      setAvatarState("idle");
-    };
+      setAvatarState("talking");
 
-    window.speechSynthesis.speak(utter);
+      const response = await fetch("http://localhost:8000/tts", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          text: text,
+          gender: avatarGender, // Pass current avatar gender
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("TTS request failed");
+      }
+
+      // Get audio blob
+      const audioBlob = await response.blob();
+      const audioUrl = URL.createObjectURL(audioBlob);
+      const audio = new Audio(audioUrl);
+      currentAudioRef.current = audio;
+
+      audio.onplay = () => {
+        if (window.startLipSync) window.startLipSync();
+        setAvatarState("talking");
+      };
+
+      audio.onended = () => {
+        if (window.stopLipSync) window.stopLipSync();
+        setAvatarState("idle");
+        URL.revokeObjectURL(audioUrl);
+        currentAudioRef.current = null;
+      };
+
+      audio.onerror = () => {
+        if (window.stopLipSync) window.stopLipSync();
+        setAvatarState("idle");
+        URL.revokeObjectURL(audioUrl);
+        currentAudioRef.current = null;
+      };
+
+      if (!isMuted) {
+        audio.play().catch(e => console.error("Audio play error:", e));
+      }
+
+    } catch (error) {
+      console.error("TTS Error:", error);
+      setAvatarState("idle");
+      // Fallback or error handling if needed, but avoiding browser TTS as requested
+    }
   };
 
   // SPEAKING MIC - Play base64 encoded audio with avatar lip sync
@@ -357,6 +405,7 @@ export default function ChatPage() {
 
         // Create and play audio
         const audio = new Audio(audioUrl);
+        currentAudioRef.current = audio;
 
         audio.onplay = () => {
           if (window.startLipSync) window.startLipSync();
@@ -367,6 +416,7 @@ export default function ChatPage() {
           if (window.stopLipSync) window.stopLipSync();
           setAvatarState("idle");
           URL.revokeObjectURL(audioUrl);
+          currentAudioRef.current = null;
           resolve();
         };
 
@@ -374,10 +424,15 @@ export default function ChatPage() {
           if (window.stopLipSync) window.stopLipSync();
           setAvatarState("idle");
           URL.revokeObjectURL(audioUrl);
+          currentAudioRef.current = null;
           reject(e);
         };
 
-        audio.play();
+        if (!isMuted) {
+          audio.play().catch(e => reject(e));
+        } else {
+          resolve();
+        }
       } catch (error) {
         reject(error);
       }
@@ -452,6 +507,7 @@ export default function ChatPage() {
       formData.append("file", audioBlob, "recording.webm");
       formData.append("user_id", "web_user");
       formData.append("role", role);
+      formData.append("gender", avatarGender); // Pass current avatar gender
 
       // Send to backend speech-chat endpoint
       const response = await fetch("http://localhost:8000/speech-chat", {
@@ -568,6 +624,21 @@ export default function ChatPage() {
     }
   };
 
+  // Handle Mute Toggle
+  const toggleMute = () => {
+    setIsMuted((prev) => {
+      const newMuted = !prev;
+      if (currentAudioRef.current) {
+        if (newMuted) {
+          currentAudioRef.current.pause();
+        } else {
+          currentAudioRef.current.play().catch(err => console.error("Resume failed:", err));
+        }
+      }
+      return newMuted;
+    });
+  };
+
   // Handle send message
   const handleSendMessage = async (e) => {
     e.preventDefault();
@@ -599,72 +670,65 @@ export default function ChatPage() {
       window.setMood("thinking");
     }
 
-    // Simulate thinking delay
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      const response = await fetch("http://localhost:8000/llm-response", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          user_text: inputValue,
+          user_id: "web_user",
+          role: role,
+        }),
+      });
 
-    // Start "talking" animation
-    setAvatarState("talking");
-    setIsTyping(false);
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
 
-    // Generate bot response based on role
-    const roleResponses = {
-      teacher: {
-        default: "That's an interesting question! Let me explain this concept to you. Think of it like...",
-        greeting: "Welcome to class! I'm here to help you learn and understand new concepts.",
-        farewell: "Great session today! Keep practicing and don't hesitate to ask questions.",
-        happy: "I love your enthusiasm! Let's channel that energy into learning something new.",
-        sad: "I understand you're feeling down. Learning something new might help lift your spirits.",
-        angry: "I sense some frustration. Let's work through this together step by step.",
-      },
-      companion: {
-        default: "I totally get what you mean! That sounds really interesting. Tell me more about it.",
-        greeting: "Hey! I'm so glad you're here. How's your day going?",
-        farewell: "It was awesome chatting with you! Let's talk again soon.",
-        happy: "Your happiness is contagious! I love seeing you in such a great mood!",
-        sad: "I'm here for you. It's okay to feel this way. Want to talk about it?",
-        angry: "I hear you, and your feelings are valid. Let's work through this together.",
-      },
-      assistant: {
-        default: "I'm here to help you with that. Let me provide you with the information you need.",
-        greeting: "Good day. I'm ready to assist you with any tasks or questions.",
-        farewell: "Thank you for using my services. Have a productive day.",
-        happy: "I'm glad you're in good spirits. How can I assist you today?",
-        sad: "I notice you might be having a tough time. How can I help make things easier?",
-        angry: "I understand your frustration. Let me help resolve this for you.",
-      },
-    };
+      const llm = await response.json();
 
-    let response = roleResponses[role].default;
+      // Determine response mood
+      // Use emotion from backend, or fallback to happy/neutral
+      const responseMood = llm.emotion || "neutral";
+      setCurrentMood(responseMood);
+      setExpressionForMood(responseMood);
 
-    // Check for greetings/farewells first
-    if (inputValue.toLowerCase().includes("hello") || inputValue.toLowerCase().includes("hi")) {
-      response = roleResponses[role].greeting;
-    } else if (inputValue.toLowerCase().includes("bye") || inputValue.toLowerCase().includes("goodbye")) {
-      response = roleResponses[role].farewell;
+      const botMessage = {
+        id: (Date.now() + 1).toString(),
+        text: llm.text,
+        sender: "bot",
+        timestamp: new Date(),
+        mood: responseMood,
+      };
+
+      setMessages((prev) => [...prev, botMessage]);
+      setIsLoading(false);
+
+      // Start "talking" animation
+      setAvatarState("talking");
+      setIsTyping(false);
+
+      // Speak the response with lip sync
+      speakText(llm.text);
+
+    } catch (error) {
+      console.error("Chat error:", error);
+      setIsLoading(false);
+      setIsTyping(false);
+      setAvatarState("idle");
+
+      const errorMessage = {
+        id: (Date.now() + 1).toString(),
+        text: "Sorry, I'm having trouble connecting right now. Please try again.",
+        sender: "bot",
+        timestamp: new Date(),
+        mood: "sad",
+      };
+      setMessages((prev) => [...prev, errorMessage]);
+      speakText("Sorry, I'm having trouble connecting right now.");
     }
-    // Then check for mood-specific responses
-    else if (detectedMood !== "neutral" && roleResponses[role][detectedMood]) {
-      response = roleResponses[role][detectedMood];
-    }
-
-    // Determine response mood
-    const responseMood = detectedMood === "sad" ? "calm" : detectedMood === "angry" ? "calm" : "happy";
-    setCurrentMood(responseMood);
-    setExpressionForMood(responseMood);
-
-    const botMessage = {
-      id: (Date.now() + 1).toString(),
-      text: response,
-      sender: "bot",
-      timestamp: new Date(),
-      mood: responseMood,
-    };
-
-    setMessages((prev) => [...prev, botMessage]);
-    setIsLoading(false);
-
-    // Speak the response with lip sync
-    speakText(response);
   };
 
   const getStatusDotStyle = () => {
@@ -724,7 +788,9 @@ export default function ChatPage() {
             ...styles.chatHeader,
             backgroundColor: MOOD_UI_COLORS[currentMood]?.bg || "transparent",
           }}>
-            <div style={{ display: "flex", alignItems: "center" }}>
+
+
+            <div style={{ display: "flex", alignItems: "center", flex: 1 }}>
               <div>
                 <h1 style={styles.headerTitle}>{role} Mode</h1>
                 <p style={styles.headerSubtitle}>
@@ -736,6 +802,34 @@ export default function ChatPage() {
               <span style={getMoodBadgeStyle()}>{currentMood}</span>
             </div>
             <div style={styles.statusContainer}>
+              {/* Mute/Unmute Button */}
+              <button
+                onClick={toggleMute}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  padding: "8px",
+                  borderRadius: "50%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "var(--foreground)",
+                  opacity: 0.7,
+                  transition: "opacity 0.2s ease, background-color 0.2s ease",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.transform = "scale(1.1)";
+                  e.currentTarget.style.opacity = 1;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.transform = "scale(1)";
+                  e.currentTarget.style.opacity = 0.7;
+                }}
+                title={isMuted ? "Unmute Voice" : "Mute Voice"}
+              >
+                {isMuted ? <VolumeXIcon size={20} /> : <Volume2Icon size={20} />}
+              </button>
               <div style={getStatusDotStyle()} />
               <span style={styles.statusText}>{avatarState}</span>
             </div>
