@@ -57,16 +57,17 @@ export default function App() {
       if (window.setExpression) {
         window.setExpression(expressionInput.trim().toLowerCase());
       }
-      // Text-to-speech with lipsync: speak the input and trigger lipsync on Avatar
       if (expressionInput.trim()) {
         const utter = new window.SpeechSynthesisUtterance(expressionInput.trim());
-        window.speechSynthesis.cancel(); // Stop any previous speech
+        window.speechSynthesis.cancel();
 
-        // --- LIP SYNC: Animate mouth during speech ---
+        // Animate mouth during speech
         utter.onstart = () => {
+          // Example: open mouth, or start random mouth movement
           if (window.startLipSync) window.startLipSync();
         };
         utter.onend = () => {
+          // Example: close mouth
           if (window.stopLipSync) window.stopLipSync();
         };
 
@@ -110,78 +111,8 @@ export default function App() {
 
         <hr />
 
-        {/* Arm Rotation Sliders */}
-        <div>
-          <div><b>Left Arm Rotation</b></div>
-          {["x", "y", "z"].map(axis => (
-            <div key={axis}>
-              <label>{axis.toUpperCase()}: </label>
-              <input
-                type="range"
-                min={-2}
-                max={2}
-                step={0.01}
-                value={leftArm[axis]}
-                onChange={e => updateArm("left", axis, parseFloat(e.target.value))}
-              />
-              <span>{leftArm[axis].toFixed(2)}</span>
-            </div>
-          ))}
-        </div>
-        <div>
-          <div><b>Right Arm Rotation</b></div>
-          {["x", "y", "z"].map(axis => (
-            <div key={axis}>
-              <label>{axis.toUpperCase()}: </label>
-              <input
-                type="range"
-                min={-2}
-                max={2}
-                step={0.01}
-                value={rightArm[axis]}
-                onChange={e => updateArm("right", axis, parseFloat(e.target.value))}
-              />
-              <span>{rightArm[axis].toFixed(2)}</span>
-            </div>
-          ))}
-        </div>
-
-        <hr />
-        {/* Elbow Rotation Sliders */}
-        <div>
-          <div><b>Left Elbow Rotation</b></div>
-          {["x", "y", "z"].map(axis => (
-            <div key={axis}>
-              <label>{axis.toUpperCase()}: </label>
-              <input
-                type="range"
-                min={-2}
-                max={2}
-                step={0.01}
-                value={leftElbow[axis]}
-                onChange={e => updateElbow("left", axis, parseFloat(e.target.value))}
-              />
-              <span>{leftElbow[axis].toFixed(2)}</span>
-            </div>
-          ))}
-        </div>
-        <div>
-          <div><b>Right Elbow Rotation</b></div>
-          {["x", "y", "z"].map(axis => (
-            <div key={axis}>
-              <label>{axis.toUpperCase()}: </label>
-              <input
-                type="range"
-                min={-2}
-                max={2}
-                step={0.01}
-                value={rightElbow[axis]}
-                onChange={e => updateElbow("right", axis, parseFloat(e.target.value))}
-              />
-              <span>{rightElbow[axis].toFixed(2)}</span>
-            </div>
-          ))}
-        </div>
+        {/* Removed Arm Rotation Sliders */}
+        {/* Removed Elbow Rotation Sliders */}
       </div>
 
       <div

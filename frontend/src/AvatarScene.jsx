@@ -5,7 +5,6 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 export default function AvatarScene() {
   const mountRef = useRef();
 
-  // --- FIX: Move interactive click handler inside main useEffect ---
   useEffect(() => {
     /* ================= SCENE ================= */
     const scene = new THREE.Scene();
@@ -74,6 +73,16 @@ export default function AvatarScene() {
 
     window.setArmRotation = (side, rot) => {
       armRotation[side] = { ...rot };
+    };
+
+    // --- Restore elbowRotation state and setter ---
+    let elbowRotation = {
+      left: { x: 0, y: 0, z: 0 },
+      right: { x: 0, y: 0, z: 0 },
+    };
+
+    window.setElbowRotation = (side, rot) => {
+      elbowRotation[side] = { ...rot };
     };
 
     let currentGender = "female";
@@ -229,30 +238,6 @@ export default function AvatarScene() {
     let blinkValue = 0;
     let blinking = false;
 
-    // Interactive action state
-    let interactiveActive = false;
-    let interactiveTimer = 0;
-    let prevExpression = "neutral";
-
-    // Listen for click events (must be inside useEffect, not another hook)
-    const handleClick = () => {
-      interactiveActive = true;
-      interactiveTimer = 0;
-      prevExpression = window.currentExpression || "neutral";
-      window.setExpression && window.setExpression("happy");
-    };
-    window.addEventListener("click", handleClick);
-
-    // Elbow rotation control state
-    let elbowRotation = {
-      left: { x: 0, y: 0, z: 0 },
-      right: { x: 0, y: 0, z: 0 },
-    };
-
-    window.setElbowRotation = (side, rot) => {
-      elbowRotation[side] = { ...rot };
-    };
-
     function animate() {
       requestAnimationFrame(animate);
       t += 0.01;
@@ -359,7 +344,7 @@ export default function AvatarScene() {
       }
 
       /* --- Natural Hands (arms down) --- */
-      if (leftArm && rightArm && !interactiveActive) {
+      if (leftArm && rightArm) {
         leftArm.rotation.x = armRotation.left.x;
         leftArm.rotation.y = armRotation.left.y;
         leftArm.rotation.z = armRotation.left.z;
@@ -368,35 +353,8 @@ export default function AvatarScene() {
         rightArm.rotation.z = armRotation.right.z;
       }
 
-      /* --- Interactive Action (Raise and Wave Right Arm, Palm Facing User) --- */
-      if (interactiveActive && rightArm && rightElbow) {
-        // Raise right upper arm vertically up
-        rightArm.rotation.x += ((-Math.PI / 2) - rightArm.rotation.x) * 0.18; // -90deg up
-        rightArm.rotation.y += ((0) - rightArm.rotation.y) * 0.18;
-        rightArm.rotation.z += ((0) - rightArm.rotation.z) * 0.18;
-
-        // Rotate forearm so palm faces user (z axis ~ Math.PI/2)
-        rightElbow.rotation.x += ((0.8 + 0.5 * Math.sin(t * 5)) - rightElbow.rotation.x) * 0.2; // wave
-        rightElbow.rotation.y += ((0) - rightElbow.rotation.y) * 0.2;
-        rightElbow.rotation.z += ((Math.PI / 2) - rightElbow.rotation.z) * 0.2; // palm facing user
-
-        // Gentle smile
-        if (headMesh && headMorphs) {
-          if (headMorphs.mouthSmileLeft !== undefined)
-            headMesh.morphTargetInfluences[headMorphs.mouthSmileLeft] = 0.3;
-          if (headMorphs.mouthSmileRight !== undefined)
-            headMesh.morphTargetInfluences[headMorphs.mouthSmileRight] = 0.3;
-        }
-        interactiveTimer += 0.016;
-        // Restore after 1 second
-        if (interactiveTimer > 1) {
-          interactiveActive = false;
-          window.setExpression && window.setExpression(prevExpression);
-        }
-      }
-
       /* --- Elbow Rotation (testing) --- */
-      if (leftElbow && rightElbow && !interactiveActive) {
+      if (leftElbow && rightElbow) {
         leftElbow.rotation.x = elbowRotation.left.x;
         leftElbow.rotation.y = elbowRotation.left.y;
         leftElbow.rotation.z = elbowRotation.left.z;
@@ -414,10 +372,8 @@ export default function AvatarScene() {
     return () => {
       renderer.dispose();
       mountRef.current.removeChild(renderer.domElement);
-      window.removeEventListener("click", handleClick); // cleanup
     };
   }, []);
 
   return <div ref={mountRef} />;
 }
-
