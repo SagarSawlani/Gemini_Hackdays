@@ -19,3 +19,6 @@ elevenlabs==1.1.2
 
 # File handling
 python-multipart==0.0.9
+
+# Edge TTS (Fallback)
+edge-tts>=6.1.9
